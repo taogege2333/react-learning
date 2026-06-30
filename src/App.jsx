@@ -1,112 +1,365 @@
-import { useState, useEffect } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useReducer,
+  useRef,
+} from "react";
 
-function CounterButton({ label, onClick, disabled, color }) {
+// ━━━━━━━━━━ useReducer 核心 ━━━━━━━━━━
+
+// 1️⃣ 定义 action 类型（像 Vuex 的 mutation 名）
+// 2️⃣ reducer 函数：接收旧状态 + action，返回新状态
+//    （像 Vuex 的 mutations，但它是纯函数）
+// 3️⃣ dispatch：触发 action（像 Vuex 的 commit）
+
+function todoReducer(state, action) {
+  switch (action.type) {
+    case "ADD":
+      return [
+        ...state,
+        { id: Date.now(), text: action.text, editing: false, completed: false },
+      ];
+    case "TOGGLE":
+      return state.map((todo) =>
+        todo.id === action.id ? { ...todo, completed: !todo.completed } : todo,
+      );
+    case "DELETE":
+      return state.filter((todo) => todo.id !== action.id);
+    case "CLEAR_COMPLETED":
+      return state.filter((todo) => !todo.completed);
+    case "LOAD":
+      return action.todos;
+    case "UPDATE":
+      return state.map((todo) =>
+        todo.id === action.id ? { ...todo, text: action.text } : todo,
+      );
+    case "TOGGLE_ALL":
+      // reducer 自己判断：如果还有未完成的，就全选；否则取消全选
+      const allCompleted = state.every((todo) => todo.completed);
+      return state.map((todo) => ({ ...todo, completed: !allCompleted }));
+    default:
+      return state;
+  }
+}
+
+// ━━━━━━━━━━ 子组件 ━━━━━━━━━━
+
+function TodoInput({ onAdd }) {
+  const [text, setText] = useState("");
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    onAdd(text.trim());
+    setText("");
+  };
+
   return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        margin: "5px",
-        padding: "10px 20px",
-        backgroundColor: color,
-        color: "white",
-        border: "none",
-        borderRadius: "5px",
-        cursor: "pointer",
-      }}
+    <form
+      onSubmit={handleSubmit}
+      style={{ display: "flex", gap: "8px", marginBottom: "16px" }}
     >
-      {label}
-    </button>
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="添加新任务..."
+        style={{
+          flex: 1,
+          padding: "8px 12px",
+          fontSize: "16px",
+          borderRadius: "5px",
+          border: "1px solid #ccc",
+        }}
+      />
+      <button
+        type="submit"
+        style={{
+          padding: "8px 16px",
+          backgroundColor: "#4CAF50",
+          color: "white",
+          border: "none",
+          borderRadius: "5px",
+          cursor: "pointer",
+        }}
+      >
+        添加
+      </button>
+    </form>
   );
 }
 
-function DisplayCard({ title, content }) {
+function TodoItem({ todo, onToggle, onDelete, onUpdate }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(todo.text);
+  const inputRef = useRef(null);
+
+  // 进入编辑模式时自动聚焦输入框
+  useEffect(() => {
+    if (editing && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [editing]);
+
   return (
     <div
       style={{
-        padding: "20px",
-        border: "1px solid #ccc",
-        borderRadius: "5px",
-        marginBottom: "10px",
+        display: "flex",
+        alignItems: "center",
+        padding: "10px",
+        borderBottom: "1px solid #eee",
+        gap: "10px",
       }}
     >
-      <h2>{title}</h2>
-      <p style={{ fontSize: "24px" }}>{content}</p>
+      <input
+        type="checkbox"
+        checked={todo.completed}
+        onChange={() => onToggle(todo.id)}
+        style={{ width: "18px", height: "18px", cursor: "pointer" }}
+      />
+      {editing ? (
+        <input
+          type="text"
+          ref={inputRef}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+            if (e.key === "Enter") {
+              onUpdate(todo.id, e.target.value);
+              setEditing(false);
+            }
+          }}
+          style={{
+            flex: 1,
+            padding: "4px 8px",
+            fontSize: "16px",
+            borderRadius: "4px",
+            border: "1px solid #2196F3",
+          }}
+        />
+      ) : (
+        <span
+          style={{
+            flex: 1,
+            fontSize: "16px",
+            textDecoration: todo.completed ? "line-through" : "none",
+            color: todo.completed ? "#999" : "#333",
+          }}
+          onDoubleClick={() => {
+            setEditing(true);
+            setText(todo.text);
+          }}
+        >
+          {todo.text}
+        </span>
+      )}
+      <button
+        onClick={() => onDelete(todo.id)}
+        style={{
+          padding: "4px 12px",
+          backgroundColor: "#f44336",
+          color: "white",
+          border: "none",
+          borderRadius: "5px",
+          cursor: "pointer",
+          fontSize: "14px",
+        }}
+      >
+        删除
+      </button>
     </div>
   );
 }
 
+// ━━━━━━━━━━ 主组件 ━━━━━━━━━━
+
 function App() {
-  const [count, setCount] = useState(0);
-  const [isAutoRunning, setIsAutoRunning] = useState(false);
+  // useReducer：useState 的升级版，适合复杂状态逻辑
+  // 对应 Vue：Vuex/Pinia 的 state + mutations
+  const [todos, dispatch] = useReducer(todoReducer, []);
+  const [filter, setFilter] = useState("all"); // "all" | "active" | "completed"
 
-  // ⚡ 场景1：自动递增计时器（带清理函数）
-  // 对应 Vue: onMounted 设置定时器，onUnmounted 清除定时器
+  // ⚡ 从 localStorage 加载
   useEffect(() => {
-    let timer;
-    if (isAutoRunning) {
-      timer = setInterval(() => {
-        setCount((prev) => prev + 1);
-      }, 1000);
-    }
-
-    // 👇 清理函数：组件卸载或依赖变化时执行
-    // Vue 的 onUnmounted 就是这个
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [isAutoRunning]); // 👇 依赖数组：只有 isAutoRunning 变化时才重新执行
-
-  // ⚡ 场景2：localStorage 持久化（依赖数组监听 count）
-  // 对应 Vue: watch(count, () => { localStorage.setItem('count', count) })
-  useEffect(() => {
-    localStorage.setItem("counter", count);
-  }, [count]); // 👇 依赖数组：只有 count 变化时才执行
-
-  // ⚡ 场景3：组件挂载时从 localStorage 读取（空依赖数组）
-  // 对应 Vue: onMounted
-  useEffect(() => {
-    const saved = localStorage.getItem("counter");
+    const saved = localStorage.getItem("todos");
     if (saved) {
-      setCount(parseInt(saved));
+      dispatch({ type: "LOAD", todos: JSON.parse(saved) });
     }
-  }, []); // 👇 空依赖数组：只在组件挂载时执行一次
+  }, []);
 
-  const handleIncrement = () => setCount((prev) => prev + 1);
-  const handleDecrement = () => setCount((prev) => Math.max(0, prev - 1));
-  const handleReset = () => setCount(0);
-  const toggleAuto = () => setIsAutoRunning(!isAutoRunning);
+  // ⚡ 自动保存到 localStorage
+  useEffect(() => {
+    localStorage.setItem("todos", JSON.stringify(todos));
+  }, [todos]);
+
+  // ⚡ useMemo：筛选任务列表（对应 Vue computed）
+  const filteredTodos = useMemo(() => {
+    switch (filter) {
+      case "active":
+        return todos.filter((t) => !t.completed);
+      case "completed":
+        return todos.filter((t) => t.completed);
+      default:
+        return todos;
+    }
+  }, [todos, filter]);
+
+  // ⚡ useMemo：统计信息（对应 Vue computed）
+  const stats = useMemo(
+    () => ({
+      total: todos.length,
+      active: todos.filter((t) => !t.completed).length,
+      completed: todos.filter((t) => t.completed).length,
+    }),
+    [todos],
+  );
+
+  // ⚡ useCallback：dispatch 不需要处理函数缓存
+  const handleAdd = useCallback((text) => {
+    dispatch({ type: "ADD", text });
+  }, []);
+
+  const handleToggle = useCallback((id) => {
+    dispatch({ type: "TOGGLE", id });
+  }, []);
+
+  const handleDelete = useCallback((id) => {
+    dispatch({ type: "DELETE", id });
+  }, []);
+
+  const handleUpdate = useCallback((id, text) => {
+    dispatch({ type: "UPDATE", id, text });
+  }, []);
+
+  const handleClearCompleted = useCallback(() => {
+    dispatch({ type: "CLEAR_COMPLETED" });
+  }, []);
+
+  const handleAllSelected = useCallback(() => {
+    dispatch({ type: "TOGGLE_ALL" });
+  }, []);
 
   return (
-    <div className="app" style={{ textAlign: "center", padding: "20px" }}>
-      <DisplayCard title="计数器状态" content={`当前值：${count}`} />
+    <div
+      className="app"
+      style={{
+        maxWidth: "500px",
+        margin: "40px auto",
+        padding: "20px",
+        fontFamily: "sans-serif",
+      }}
+    >
+      <h1 style={{ textAlign: "center" }}>📝 TodoList</h1>
 
-      <div>
-        <CounterButton label="+1" color="#4CAF50" onClick={handleIncrement} />
-        <CounterButton
-          label="-1"
-          color="#f44336"
-          onClick={handleDecrement}
-          disabled={count <= 0}
-        />
-        <CounterButton
-          label="重置"
-          color="#9E9E9E"
-          onClick={handleReset}
-          disabled={count === 0}
-        />
+      {/* 输入框 */}
+      <TodoInput onAdd={handleAdd} />
+
+      {/* 筛选按钮 */}
+      <div
+        style={{
+          display: "flex",
+          gap: "8px",
+          marginBottom: "16px",
+          justifyContent: "center",
+        }}
+      >
+        <button
+          onClick={handleAllSelected}
+          style={{
+            padding: "6px 16px",
+            border: "1px solid #ccc",
+            borderRadius: "5px",
+            cursor: "pointer",
+            backgroundColor: "#2196F3",
+            color: "white",
+          }}
+        >
+          {stats.total > 0 && stats.completed === stats.total
+            ? "取消全选"
+            : "全选"}
+        </button>
+        {[
+          { key: "all", label: "全部" },
+          { key: "active", label: "进行中" },
+          { key: "completed", label: "已完成" },
+        ].map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => setFilter(key)}
+            style={{
+              padding: "6px 16px",
+              border: "1px solid #ccc",
+              borderRadius: "5px",
+              cursor: "pointer",
+              backgroundColor: filter === key ? "#2196F3" : "white",
+              color: filter === key ? "white" : "#333",
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      <div style={{ marginTop: "20px" }}>
-        <CounterButton
-          label={isAutoRunning ? "⏸ 暂停自动" : "▶ 开始自动"}
-          color={isAutoRunning ? "#ff9800" : "#2196F3"}
-          onClick={toggleAuto}
-        />
-      </div>
+      {/* 任务列表 */}
+      {filteredTodos.length === 0 ? (
+        <p style={{ textAlign: "center", color: "#999" }}>
+          {todos.length === 0 ? "还没有任务，添加一个吧！" : "没有匹配的任务"}
+        </p>
+      ) : (
+        <div
+          style={{
+            border: "1px solid #eee",
+            borderRadius: "5px",
+            overflow: "hidden",
+          }}
+        >
+          {filteredTodos.map((todo) => (
+            <TodoItem
+              key={todo.id}
+              todo={todo}
+              onToggle={handleToggle}
+              onDelete={handleDelete}
+              onUpdate={handleUpdate}
+            />
+          ))}
+        </div>
+      )}
 
-      {count === 0 && <p style={{ color: "red" }}>归零</p>}
-      {count > 10 && <p style={{ color: "green" }}>超过10了！</p>}
+      {/* 底部统计 */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginTop: "16px",
+          padding: "12px",
+          backgroundColor: "#f5f5f5",
+          borderRadius: "5px",
+          fontSize: "14px",
+        }}
+      >
+        <span>
+          共 {stats.total} 项，{stats.active} 项未完成
+        </span>
+        {stats.completed > 0 && (
+          <button
+            onClick={handleClearCompleted}
+            style={{
+              padding: "4px 12px",
+              backgroundColor: "transparent",
+              border: "1px solid #f44336",
+              borderRadius: "5px",
+              color: "#f44336",
+              cursor: "pointer",
+            }}
+          >
+            清除已完成
+          </button>
+        )}
+      </div>
     </div>
   );
 }
